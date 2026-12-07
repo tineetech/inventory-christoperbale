@@ -318,6 +318,11 @@ Route::middleware(['auth.pengguna'])->group(function () {
     Route::post('/master/barang/bulk-update-hpp', [BarangController::class, 'bulkUpdateHpp'])
         ->name('barang.bulk-update-hpp')
         ->middleware('permission:edit,barang');
+
+    Route::post('/master/barang/hpp-prefill', [BarangController::class, 'hppPrefill'])
+        ->name('barang.hpp-prefill')
+        ->middleware('permission:edit,barang');
+
     Route::post('/master/barang/bulk-update-harga-reseller', [BarangController::class, 'bulkUpdateHargaReseller'])
         ->name('barang.bulk-update-harga-reseller');
     Route::post('/master/barang/bulk-update-stok-minimum', [BarangController::class, 'bulkUpdateStokMinimum'])

@@ -521,6 +521,89 @@ class BarangController extends Controller
         }
     }
 
+    /**
+     * Ambil detail biaya HPP dari riwayat terbaru untuk prefill modal.
+     * Hanya dikembalikan bila seluruh barang terpilih memiliki riwayat
+     * terbaru yang identik (hpp_lama, hpp_baru, dan komposisi detail biaya).
+     * Urutan detail biaya diabaikan saat perbandingan.
+     */
+    public function hppPrefill(Request $request)
+    {
+        $request->validate([
+            'ids'   => 'required|array|min:1',
+            'ids.*' => 'exists:barang,id',
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $request->ids)));
+
+        // Harga HPP saat ini (sebelum disimpan) untuk info di modal
+        $barangHarga   = Barang::whereIn('id', $ids)->pluck('harga_1', 'id')
+            ->map(fn($v) => (float) $v);
+        $hppInfo = [
+            'current_hpp_min' => $barangHarga->min(),
+            'current_hpp_max' => $barangHarga->max(),
+        ];
+
+        // Riwayat terbaru per barang (tanggal desc, lalu id desc)
+        $latest = HppRiwayat::with(['detail' => fn($q) => $q->orderBy('id')])
+            ->whereIn('barang_id', $ids)
+            ->orderByDesc('tanggal')
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('barang_id')
+            ->map(fn($rows) => $rows->first());
+
+        // Semua barang harus punya riwayat HPP terbaru
+        if ($latest->count() !== count($ids)) {
+            return response()->json(array_merge(['prefill' => false], $hppInfo));
+        }
+
+        $firstBarangId = $ids[0];
+        $firstDetails  = [];
+        $signatures    = [];
+
+        foreach ($ids as $id) {
+            $riwayat = $latest->get($id);
+            if (!$riwayat) {
+                return response()->json(array_merge(['prefill' => false], $hppInfo));
+            }
+
+            $detailRows = $riwayat->detail->map(fn($d) => [
+                'nama_biaya' => trim((string) $d->nama_biaya),
+                'harga'      => (float) $d->harga,
+            ])->values()->all();
+
+            if ($id === $firstBarangId) {
+                $firstDetails = $detailRows;
+            }
+
+            // Signature order-independent: bandingkan komposisi biaya yang di-sort
+            $tokens = collect($detailRows)
+                ->map(fn($d) => $d['nama_biaya'] . ':' . number_format($d['harga'], 2, '.', ''))
+                ->sort()
+                ->values()
+                ->implode(';');
+
+            // hpp_lama diabaikan (nilai historis, tidak dipakai di form).
+            // Yang dibandingkan: hpp_baru + komposisi detail (urutan diabaikan).
+            $signatures[$id] = number_format((float) $riwayat->hpp_baru, 2, '.', '')
+                . '|' . $tokens;
+        }
+
+        if (count(array_unique(array_values($signatures))) !== 1) {
+            return response()->json(array_merge(['prefill' => false], $hppInfo));
+        }
+
+        $first = $latest->get($firstBarangId);
+
+        return response()->json(array_merge([
+            'prefill'  => true,
+            'hpp_lama' => (float) $first->hpp_lama,
+            'hpp_baru' => (float) $first->hpp_baru,
+            'details'  => $firstDetails,
+        ], $hppInfo));
+    }
+
     public function bulkUpdateHargaReseller(Request $request)
     {
         $request->validate([

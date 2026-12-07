@@ -642,6 +642,11 @@
                             </div>
                         </div>
 
+                        {{-- Info harga HPP saat ini (muncul bila detail biaya kosong) --}}
+                        <div id="hppCurrentHint" class="mt-1 small text-muted d-none">
+                            Harga HPP saat ini: <strong id="hppCurrentLabel">Rp 0</strong>
+                        </div>
+
                     </div>
 
                     <div class="modal-footer">
@@ -1354,7 +1359,7 @@
         // =====================================================
         let hppSelectedIds = [];
 
-        function openHppModal() {
+        async function openHppModal() {
             const checked = document.querySelectorAll('.row-check:checked');
             hppSelectedIds = Array.from(checked).map(cb => {
                 const tr = cb.closest('tr');
@@ -1366,15 +1371,49 @@
 
             document.getElementById('hppSelectedCount').textContent = hppSelectedIds.length;
 
-            // Reset repeater ke 1 baris kosong
+            // Reset repeater ke 1 baris kosong (default) + sembunyikan info harga
             document.getElementById('hppItemsWrapper').innerHTML = '';
             addHppRow();
             recalcHpp();
+            document.getElementById('hppCurrentHint').classList.add('d-none');
+
+            // Prefill dari riwayat HPP terbaru bila seluruh barang terpilih identik
+            try {
+                const res = await fetch('{{ route('barang.hpp-prefill') }}', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': '{{ csrf_token() }}'
+                    },
+                    body: JSON.stringify({ ids: hppSelectedIds })
+                });
+                const json = await res.json();
+
+                let prefillApplied = false;
+                if (json && json.prefill && Array.isArray(json.details) && json.details.length > 0) {
+                    document.getElementById('hppItemsWrapper').innerHTML = '';
+                    json.details.forEach(d => addHppRow(d.nama_biaya, d.harga));
+                    recalcHpp();
+                    prefillApplied = true;
+                }
+
+                // Bila detail biaya kosong (tidak ada prefill), tampilkan harga HPP saat ini
+                if (!prefillApplied && json) {
+                    const min = Number(json.current_hpp_min ?? 0);
+                    const max = Number(json.current_hpp_max ?? 0);
+                    const fmt = v => 'Rp ' + v.toLocaleString('id-ID');
+                    document.getElementById('hppCurrentLabel').textContent =
+                        (min === max) ? fmt(min) : (fmt(min) + ' – ' + fmt(max));
+                    document.getElementById('hppCurrentHint').classList.remove('d-none');
+                }
+            } catch (e) {
+                // biarkan form default kosong bila gagal
+            }
 
             $('#modalHpp').modal('show');
         }
 
-        function addHppRow() {
+        function addHppRow(nama = '', harga = '') {
             const wrapper = document.getElementById('hppItemsWrapper');
             const div = document.createElement('div');
             div.className = 'hpp-item d-flex align-items-center mb-2';
@@ -1401,8 +1440,18 @@
         </button>
     `;
             wrapper.appendChild(div);
-            // Focus ke input nama yang baru
-            div.querySelector('.hpp-nama').focus();
+
+            if (nama !== '' && nama !== null && nama !== undefined) {
+                div.querySelector('.hpp-nama').value = nama;
+            }
+            if (harga !== '' && harga !== null && harga !== undefined) {
+                div.querySelector('.hpp-harga').value = harga;
+            }
+
+            // Focus hanya untuk baris kosong (input manual)
+            if (!nama) {
+                div.querySelector('.hpp-nama').focus();
+            }
         }
 
         function removeHppRow(btn) {
